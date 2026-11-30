@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::DocumentConfig;
+use blitz_dom::{DocumentConfig, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -23,6 +23,9 @@ pub const MAX_HTML: usize = 16 * 1024 * 1024;
 pub const MAX_CSS: usize = 1024 * 1024;
 /// Most style sheets in one request.
 pub const MAX_SHEETS: usize = 32;
+/// Deepest nesting of elements a page may have. Layout and paint recurse over the depth; html5ever does not limit it (browsers cut at
+/// 512). Deeper is 413, found by an iterative walk before any recursion starts.
+pub const MAX_DEPTH: usize = 512;
 /// Layout height (CSS pixels) used for `100vh` when the picture is as high as its content.
 const CONTENT_VIEWPORT_HEIGHT: u32 = 800;
 
@@ -115,6 +118,19 @@ pub fn unpremultiply(rgba: &mut [u8]) {
             *c = u8::try_from(v.min(255)).unwrap_or(255);
         }
     }
+}
+
+/// Depth of the deepest node below `top` (`top` itself is 1), counted without recursion.
+fn nesting_depth(doc: &HtmlDocument, top: NodeId) -> usize {
+    let mut deepest = 0;
+    let mut todo: Vec<(NodeId, usize)> = vec![(top, 1)];
+    while let Some((id, depth)) = todo.pop() {
+        deepest = deepest.max(depth);
+        if let Some(node) = doc.get_node(id) {
+            todo.extend(node.children.iter().map(|c| (*c, depth + 1)));
+        }
+    }
+    deepest
 }
 
 fn prepare_source(
@@ -219,6 +235,12 @@ impl HtmlRenderer for BlitzCpu {
                 ..Default::default()
             },
         );
+        let depth = nesting_depth(&doc, doc.root_element().id);
+        if depth > MAX_DEPTH {
+            return Err(RenderError::too_large(format!(
+                "the page is nested {depth} levels deep (at most {MAX_DEPTH})"
+            )));
+        }
         // The provider answers at once; a few rounds settle styles, sheets, fonts and images that depend on each other.
         for _ in 0..8 {
             doc.handle_messages();
@@ -292,6 +314,28 @@ mod tests {
         assert!(c.is_supported("render.html"));
         assert!(c.why_not("render.html.net").is_some());
         assert!(c.why_not("render.html.script").is_some());
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_renders_and_deeper_is_413() {
+        // 500 levels do not fit the 2 MiB stack of a test thread (debug build); the service gives the render 64 MiB.
+        std::thread::Builder::new()
+            .stack_size(crate::service::RENDER_STACK)
+            .spawn(|| {
+                let page = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
+                assert!(
+                    BlitzCpu::default()
+                        .render(&job(&page(MAX_DEPTH - 10)))
+                        .is_ok()
+                );
+                let e = BlitzCpu::default()
+                    .render(&job(&page(MAX_DEPTH + 10)))
+                    .unwrap_err();
+                assert_eq!(e.kind, Kind::TooLarge, "{e}");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

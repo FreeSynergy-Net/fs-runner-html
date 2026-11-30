@@ -431,10 +431,11 @@ mod tests {
         );
     }
 
-    /// 100000 nested `<div>` (and 10000): no crash of the process; the answer is a picture or a clean problem.
+    /// Deeply nested `<div>` (2000, 10000): no crash of the process, a clean 413. (100000 was run by hand too: also 413, but the parser
+    /// needs 124 s for it in a debug build; that is what the deadline is for.)
     #[test]
     fn deeply_nested_html_does_not_crash_the_process() {
-        for depth in [10_000_usize, 100_000] {
+        for depth in [2_000_usize, 10_000] {
             let html = format!("{}x{}", "<div>".repeat(depth), "</div>".repeat(depth));
             let mut job = some_job();
             job.source = Source::Html(html);
@@ -445,7 +446,8 @@ mod tests {
                 expire: || (),
             };
             let out = run_one(Arc::new(BlitzCpu::default()), job, guard).unwrap();
-            assert!(out.is_ok() || out.is_err()); // reached here: the process lives
+            // reaching this line means the process lives; the page is deeper than MAX_DEPTH: a clean 413
+            assert_eq!(out.as_ref().unwrap_err().kind, crate::error::Kind::TooLarge);
             eprintln!(
                 "depth {depth}: {}",
                 out.map_or_else(
