@@ -16,12 +16,18 @@ fs-runner-html turns HTML and CSS into a picture. It is a runner (a small servic
 - **No JavaScript.** There is no script engine in the build (`render.html.script` is reported as not offered).
 - `file:` and `data:` addresses work only below a root directory given by the caller.
 - No PNG output through the service. PNG exists only in the command line check tool.
-- No time limit per render yet; no limit against endless layouts other than size.
-- **Windows and macOS file access fallback: open.** The safe file opening below is Linux only; on other systems there is a fallback (canonicalize and compare) that has a gap between check and open and is untested.
+- `file:` is read on Linux only (see Security). On Windows and macOS `file:` is refused (501, `render.html.file`; the support report says `render.html.file` is not offered); `data:` works everywhere.
 
 ## Security
 
-The service is a socket service. Files are opened once, with `openat2` and `RESOLVE_BENEATH`, relative to an open handle of the root directory, so `../`, absolute paths and symlinks that leave the root are refused (403) without any string comparison. Only regular files are opened (maximum 32 MiB), `data:` addresses are limited to 32 MiB, and sizes are computed in 64 bit and checked before drawing (400/413/501 as problem types). One render runs at a time. **An Opus review of this module has not happened yet; it is needed before any release.**
+The service is a socket service. Files are opened once, with `openat2` and `RESOLVE_BENEATH`, relative to an open handle of the root directory, so `../`, absolute paths and symlinks that leave the root are refused (403) without any string comparison. Only regular files are opened (maximum 32 MiB), `data:` addresses are limited to 32 MiB, and sizes are computed in 64 bit and checked before drawing (400/413/501 as problem types).
+
+- **One render at a time.** The place is held by the render thread until it is done, so a client that cancels or disconnects cannot stack renders.
+- **Deadline.** A render runs on its own thread (64 MiB stack, because layout and paint recurse over the nesting depth of the page). If it takes longer than the deadline (default 10 seconds; `FS_RUNNER_HTML_DEADLINE_SECS` sets whole seconds above 0), the caller gets a problem (413, the detail names the deadline) and after 500 ms the process ends with **exit code 75**. A thread cannot be stopped, so the process is the border; the launcher must start the service again.
+- **Budget per render.** At most 256 fetches (also failed ones) and 64 MiB of resources together; Blitz limits only the depth of `@import` and iframes, so the width is limited here. When the budget is used up nothing more is loaded and one line goes into `warnings`.
+- **Sizes.** The device width and height are at most 65535 (the painter takes 16 bit sizes); more is 413 before anything is drawn. The request limits (HTML 16 MiB, CSS 1 MiB, 32 style sheets) are checked before the texts are copied.
+- **`root` must belong to the caller.** A file is opened once and the kernel keeps the path below the root, but nothing stops a hard link: a hard link below `root` to a file outside is a normal file inside. Only give a `root` that no other user can write to.
+- **An Opus review of this module has not happened yet; it is needed before any release.**
 
 ## Build
 
@@ -35,7 +41,7 @@ cargo build --release
 
 ## Licences
 
-Our code: MIT OR Apache-2.0 (see `LICENSE-MIT`, `LICENSE-APACHE`). Dependencies: almost all MIT and/or Apache-2.0 (and Unicode, Zlib, BSD and similar). **15 packages are MPL-2.0** (file-level copyleft): the stylo family (stylo, stylo_traits, stylo_dom, stylo_atoms, stylo_derive, stylo_static_prefs), selectors, cssparser, app_units, dtoa-short, to_shmem, uluru. We use them unmodified. No GPL or LGPL.
+Our code: MIT OR Apache-2.0 (see `LICENSE-MIT`, `LICENSE-APACHE`). Dependencies: almost all MIT and/or Apache-2.0 (and Unicode, Zlib, BSD and similar). **14 packages are MPL-2.0** (file-level copyleft): app_units, cssparser, cssparser-macros, dtoa-short, selectors, the stylo family (stylo, stylo_atoms, stylo_derive, stylo_dom, stylo_static_prefs, stylo_traits), to_shmem, to_shmem_derive and uluru. We use them unmodified. `stylo_taffy` is `MIT OR Apache-2.0 OR MPL-2.0` (we take it under MIT/Apache-2.0), and `r-efi` offers `LGPL-2.1-or-later` only as one choice of three (we take it under MIT/Apache-2.0). `cfg_block 0.1.1` has no `license` field in its package; we have not checked its repository for a licence yet. No other GPL or LGPL package is in the tree (from `cargo metadata`, 30.11.2026).
 
 ## AI collaboration
 
