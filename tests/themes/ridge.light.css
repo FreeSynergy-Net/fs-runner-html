@@ -1,0 +1,34 @@
+/* Ridge – Theme-Reihe: SAP-Fiori-Horizon-Reihe
+ * angelehnt an: SAP Fiori (Theme Horizon)   (Register: /srv/FreeSynergy/.scratch/woche-11-23/themes/REIHEN.md; Name VORSCHLAG, Klärung mit 8a)
+ * Herkunft der Zahlenwerte: https://github.com/SAP/openui5 (src/themelib_sap_horizon, base.less) und https://github.com/SAP/theming-base-content (content/Base/baseLib/sap_horizon/variables.json)   Lizenz/Status der Quelle: Apache-2.0 (OpenUI5 und theming-base-content, per GitHub-API belegt)
+ * Beleg: woche-11-23/themes/quellen/SAP-HORIZON.md
+ * Status: ungeprueft – Haiku-Auszug, Rollenzuordnung eigene Setzung; nur Einzelwerte (Fakten), keine Dateien, Schriften, Logos, Icons, Marken.
+ * Hinweis: Schrift „72“, SAP-Marken und Icons sind nicht übernommen; nur Einzelwerte (Apache-2.0-Quelle). Zum Vergleich gedacht, eigene ID, eigenes Gesamtbild; vor Release vom Nutzer angesehen.
+ * Art: OVERLAY auf ein Basis-Theme (Palette/Maße/Radien); Block-Einträge je Component fehlen (ABDECKUNG.md). Laden: <id>.css + <id>.light.css ODER <id>.dark.css.
+ * Namen: Blinc-Tokens (--background, --surface, …) wo vorhanden; eigene --fs-* (VORGESCHLAGEN).
+ */
+
+/* Ridge – light */
+:root {
+    --background: #f5f6f7;   /* ground */
+    --surface: #ffffff;   /* panel */
+    --input-bg: #ffffff;   /* field */
+    --text-primary: #131e29;   /* text */
+    --text-secondary: #556b82;   /* text_weak */
+    --border: #758ca4;   /* border */
+    --accent: #0070f2;   /* accent */
+    --text-link: #0064d9;   /* accent_text */
+    --text-inverse: #ffffff;   /* on_accent */
+    --border-focus: #0032a5;   /* focus */
+    --accent-subtle: #eaecee;   /* hover */
+    --selection: #ebf8ff;   /* selected */
+    --error: #aa0808;   /* error */
+    --success: #256f3a;   /* success */
+    --primary: #0070f2;
+    --warning: #e76500;
+    --info: #0070f2;
+    --shadow-sm: 0 0 2px 0 rgba(34,53,72,.2), 0 2px 4px 0 rgba(34,53,72,.2);
+    --shadow-lg: 0 0 0 1px rgba(34,53,72,.48), 0 10px 30px 0 rgba(34,53,72,.25);
+    /* field: Quelle widerspricht sich (json #fff gegen Less darken(#f5f6f7,2)); #ffffff gesetzt, ungeklärt */
+    /* border: Element-Rahmen #758ca4; Feld-Rahmen wäre #556b81 (nicht gesetzt) */
+}

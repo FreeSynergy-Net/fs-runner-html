@@ -1,0 +1,33 @@
+/* Ridge – Theme-Reihe: SAP-Fiori-Horizon-Reihe
+ * angelehnt an: SAP Fiori (Theme Horizon)   (Register: /srv/FreeSynergy/.scratch/woche-11-23/themes/REIHEN.md; Name VORSCHLAG, Klärung mit 8a)
+ * Herkunft der Zahlenwerte: https://github.com/SAP/openui5 (src/themelib_sap_horizon, base.less) und https://github.com/SAP/theming-base-content (content/Base/baseLib/sap_horizon/variables.json)   Lizenz/Status der Quelle: Apache-2.0 (OpenUI5 und theming-base-content, per GitHub-API belegt)
+ * Beleg: woche-11-23/themes/quellen/SAP-HORIZON.md
+ * Status: ungeprueft – Haiku-Auszug, Rollenzuordnung eigene Setzung; nur Einzelwerte (Fakten), keine Dateien, Schriften, Logos, Icons, Marken.
+ * Hinweis: Schrift „72“, SAP-Marken und Icons sind nicht übernommen; nur Einzelwerte (Apache-2.0-Quelle). Zum Vergleich gedacht, eigene ID, eigenes Gesamtbild; vor Release vom Nutzer angesehen.
+ * Art: OVERLAY auf ein Basis-Theme (Palette/Maße/Radien); Block-Einträge je Component fehlen (ABDECKUNG.md). Laden: <id>.css + <id>.light.css ODER <id>.dark.css.
+ * Namen: Blinc-Tokens (--background, --surface, …) wo vorhanden; eigene --fs-* (VORGESCHLAGEN).
+ */
+
+/* Ridge – dark */
+:root {
+    --background: #12171c;   /* ground */
+    --surface: #1d232a;   /* panel */
+    --input-bg: #161c22;   /* field */
+    --text-primary: #f5f6f7;   /* text */
+    --text-secondary: #8396a8;   /* text_weak */
+    --border: #a9b4be;   /* border */
+    --accent: #0070f2;   /* accent */
+    --text-link: #4db1ff;   /* accent_text */
+    --text-inverse: #ffffff;   /* on_accent */
+    --border-focus: #9ad3ff;   /* focus */
+    --accent-subtle: #222b35;   /* hover */
+    --selection: #1d2d3e;   /* selected */
+    --error: #fa6161;   /* error */
+    --success: #97dd40;   /* success */
+    --primary: #0070f2;
+    --warning: #ffdf72;
+    --info: #4db1ff;
+    --shadow-sm: 0 0 2px 0 rgba(255,255,255,.6), 0 2px 8px 0 rgba(0,0,0,.2);
+    --shadow-lg: 0 0 0 1px rgba(255,255,255,.35), 0 10px 30px 0 rgba(0,0,0,.6);
+    /* field dunkel: json #161c22, Less berechnet – Konflikt, json gesetzt */
+}

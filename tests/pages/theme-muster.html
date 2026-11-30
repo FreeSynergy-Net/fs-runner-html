@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Theme sample</title>
+<style>
+/* Base tokens of the page; a theme (userStylesheets) is laid over them. */
+:root {
+  --surface: #ffffff;
+  --text-primary: #1b1b1f;
+  --text-secondary: #5c5f66;
+  --border: #c9ccd2;
+  --accent: #777777;
+  --space-6: 16px;
+  --space-3: 8px;
+  --fs-height-control: 30px;
+  --radius-default: 4px;
+  --radius-lg: 8px;
+  --text-base: 14px;
+  --text-xl: 18px;
+  --text-2xl: 26px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --surface: #1e1f24; --text-primary: #ececf0; --text-secondary: #a3a6ad; --border: #3a3c44; }
+}
+html, body { margin: 0; background: var(--surface); color: var(--text-primary); font: var(--text-base) sans-serif; }
+body { width: 600px; }
+
+/* Probe strips (20 px each, pixel-tested): var(), color-mix(), calc() */
+.probe { height: 20px; }
+.p1 { background: var(--accent); }                                          /* var() */
+.p2 { background: color-mix(in srgb, #ff0000 50%, #0000ff); }               /* color-mix() */
+.p3 { width: calc(10px * 3 + 20px); background: #00aa00; }                  /* calc(): 50 px */
+.p4 { margin-left: var(--space-6); width: calc(100% - var(--space-6) * 2); background: var(--accent); } /* var() inside calc() */
+
+main { padding: var(--space-3) var(--space-6); }
+h1 { font-size: var(--text-2xl); margin: 8px 0; }
+h2 { font-size: var(--text-xl); margin: 14px 0 6px; color: var(--text-secondary); }
+.row { display: flex; gap: 8px; align-items: center; }
+.sw { flex: 1; height: 34px; border-radius: var(--radius-default); border: 1px solid var(--border); }
+.mix { background: color-mix(in srgb, var(--accent) 60%, var(--surface)); }
+.mix2 { background: color-mix(in srgb, var(--text-primary) 8%, var(--surface)); }
+.ref { background: #7f007f; }
+.live { background: color-mix(in srgb, #ff0000 50%, #0000ff); }
+.btn { height: calc(var(--fs-height-control) + 4px); padding: 0 16px; display: flex; align-items: center; border-radius: var(--radius-default); background: var(--accent); color: #fff; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 8px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.wide { grid-column: span 2; }
+</style>
+</head>
+<body>
+<div class="probe p1"></div>
+<div class="probe p2"></div>
+<div class="probe p3"></div>
+<div class="probe p4"></div>
+<main>
+  <h1>Theme sample</h1>
+  <h2>var() and color-mix()</h2>
+  <div class="row">
+    <div class="sw" style="background: var(--accent)"></div>
+    <div class="sw mix"></div>
+    <div class="sw mix2"></div>
+  </div>
+  <h2>color-mix: computed (left) next to the literal #7f007f (right) - same colour if it works</h2>
+  <div class="row"><div class="sw live"></div><div class="sw ref"></div></div>
+  <h2>calc() with var(): height 34 px when --fs-height-control is 30 px</h2>
+  <div class="row"><div class="btn">Button</div><div class="btn" style="width: calc(50% - 4px)">Half wide</div></div>
+  <h2>Grid and flex</h2>
+  <div class="grid">
+    <div class="card wide">Card spanning two columns</div>
+    <div class="card">One</div>
+    <div class="card">Two</div>
+    <div class="card">Three</div>
+    <div class="card">Four</div>
+  </div>
+</main>
+</body>
+</html>

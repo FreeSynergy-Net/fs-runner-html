@@ -1,0 +1,42 @@
+/* Ridge – Theme-Reihe: SAP-Fiori-Horizon-Reihe
+ * angelehnt an: SAP Fiori (Theme Horizon)   (Register: /srv/FreeSynergy/.scratch/woche-11-23/themes/REIHEN.md; Name VORSCHLAG, Klärung mit 8a)
+ * Herkunft der Zahlenwerte: https://github.com/SAP/openui5 (src/themelib_sap_horizon, base.less) und https://github.com/SAP/theming-base-content (content/Base/baseLib/sap_horizon/variables.json)   Lizenz/Status der Quelle: Apache-2.0 (OpenUI5 und theming-base-content, per GitHub-API belegt)
+ * Beleg: woche-11-23/themes/quellen/SAP-HORIZON.md
+ * Status: ungeprueft – Haiku-Auszug, Rollenzuordnung eigene Setzung; nur Einzelwerte (Fakten), keine Dateien, Schriften, Logos, Icons, Marken.
+ * Hinweis: Schrift „72“, SAP-Marken und Icons sind nicht übernommen; nur Einzelwerte (Apache-2.0-Quelle). Zum Vergleich gedacht, eigene ID, eigenes Gesamtbild; vor Release vom Nutzer angesehen.
+ * Art: OVERLAY auf ein Basis-Theme (Palette/Maße/Radien); Block-Einträge je Component fehlen (ABDECKUNG.md). Laden: <id>.css + <id>.light.css ODER <id>.dark.css.
+ * Namen: Blinc-Tokens (--background, --surface, …) wo vorhanden; eigene --fs-* (VORGESCHLAGEN).
+ */
+
+/* Ridge: Maße, Radien, Schrift (beide Schemata) */
+:root {
+    --radius-default: 8px;   /* control: sapButton_BorderCornerRadius .5rem */
+    --radius-lg: 12px;   /* card: sapElement_BorderCornerRadius .75rem */
+    --radius-xl: 8px;   /* overlay: sapPopover_BorderCornerRadius .5rem (unser admin.rs hat 12: eigen) */
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 32px;
+    --space-6: 48px;   /* xs: kein Token mit 4 px belegt */
+    --fs-height-control: 36px;   /* compact 26 px */
+    --fs-height-control-dense: 26px;
+    --fs-height-row: 44px;   /* compact 32 px */
+    --fs-height-row-dense: 32px;
+    --fs-focus-width: 2px;
+    --text-xs: 12px;
+    --text-base: 14px;
+    --text-xl: 16px;
+    --text-2xl: 24px;
+    /* Schriftfamilie: „72“ ist SAP-Schrift, nicht übernommen; Ersatz Inter/Noto Sans (OFL) */
+    --fs-font-family: "Inter", "Noto Sans";
+}
+
+/* Gantt/Zeitleiste (Component `timeline`): ABGELEITET aus der Palette dieses Themes, NICHT aus dem Vorbild belegt (eigene Setzung, ungeprüft) */
+:root {
+    --fs-timeline-today: var(--accent);
+    --fs-timeline-bar: var(--accent);
+    --fs-timeline-bar-progress: color-mix(in srgb, var(--accent) 60%, var(--surface));
+    --fs-timeline-arrow: var(--text-secondary);
+    --fs-timeline-grid: var(--border);
+    --fs-timeline-weekend: color-mix(in srgb, var(--text-primary) 4%, var(--surface));
+    --fs-timeline-label: var(--text-primary);
+}
