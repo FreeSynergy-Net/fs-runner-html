@@ -1,0 +1,21 @@
+/* Crisp – Theme-Reihe: Apple-HIG-Reihe
+ * angelehnt an: Apple macOS / Human Interface Guidelines   (Register: /srv/FreeSynergy/.scratch/woche-11-23/themes/REIHEN.md; Name VORSCHLAG, Klärung mit 8a)
+ * Herkunft der Zahlenwerte: https://developer.apple.com/design/human-interface-guidelines/ (color, typography, accessibility, materials)   Lizenz/Status der Quelle: proprietär (HIG © Apple Inc.); nur öffentlich dokumentierte Einzelzahlen als Fakten
+ * Beleg: woche-11-23/themes/quellen/APPLE-HIG.md
+ * Status: ungeprueft – Haiku-Auszug, Rollenzuordnung eigene Setzung; nur Einzelwerte (Fakten), keine Dateien, Schriften, Logos, Icons, Marken.
+ * Hinweis: SF Pro, SF Symbols und Apple-Marken sind nicht übernommen; nur einzelne, öffentlich dokumentierte Zahlenwerte. Zum Vergleich gedacht, eigene ID, eigenes Gesamtbild; vor Release vom Nutzer angesehen. Sehr dünn belegt: 5 von 16 Farbfeldern.
+ * Art: OVERLAY auf ein Basis-Theme (Palette/Maße/Radien); Block-Einträge je Component fehlen (ABDECKUNG.md). Laden: <id>.css + <id>.light.css ODER <id>.dark.css.
+ * Namen: Blinc-Tokens (--background, --surface, …) wo vorhanden; eigene --fs-* (VORGESCHLAGEN).
+ */
+
+/* Crisp – light */
+:root {
+    --accent: #0088ff;   /* accent */
+    --text-link: #1e6ef4;   /* accent_text */
+    --error: #ff383c;   /* error */
+    --success: #34c759;   /* success */
+    --primary: #0088ff;
+    --warning: #ff8d28;   /* Orange; Zuordnung Warnung unsere Wahl */
+    /* accent_text hell = „Increased contrast“-Blau #1e6ef4 (Zuordnung Text unsere Wahl) */
+    /* nicht belegt: ground, panel, field, text, text_weak, border, on_accent, focus, hover, selected, info (Apple nennt nur Namen) */
+}

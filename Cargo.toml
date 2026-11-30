@@ -1,0 +1,38 @@
+[package]
+name = "fs-runner-html"
+description = "FreeSynergy HTML runner: the contract render.capnp (HTML/CSS in, an RGBA8 picture out; no network, no script) over a Unix socket, with Blitz behind an adapter"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["FreeSynergy <support@freesynergy.net>"]
+rust-version = "1.89"
+
+[dependencies]
+# Contract (render.capnp) by rev; nothing there is changed.
+fs-interfaces = { git = "https://github.com/FreeSynergy-Net/fs-interfaces", rev = "35a63fad62395bf1b9942ad35f3652648342772d", version = "0.3.0" }
+fs-rpc = { git = "https://github.com/FreeSynergy-Net/fs-rpc", rev = "9585ed181fc98db7e504272f451a10245dca7f1a", version = "0.1.4" }
+capnp = "0.27"
+capnp-rpc = "0.27"
+tokio = { version = "1", features = ["rt", "sync", "time", "net", "signal"] }
+# The engine: exact pins, no `blitz` facade (it pulls GPU and a window), no blitz-net, no blitz-shell, no script.
+blitz-dom = "=0.3.0-beta.6"
+blitz-html = "=0.3.0-beta.6"
+blitz-paint = "=0.3.0-beta.6"
+blitz-traits = "=0.3.0-beta.6"
+anyrender = "0.15"
+anyrender_vello_cpu = "0.19"
+# Percent-decoding / base64 of data: addresses.
+# System fonts: fontconfig is loaded at run time (dlopen), so the build needs no fontconfig-devel.
+fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
+base64 = "0.22"
+percent-encoding = "2"
+png = "0.17"
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

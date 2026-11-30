@@ -1,0 +1,37 @@
+/* Crisp – Theme-Reihe: Apple-HIG-Reihe
+ * angelehnt an: Apple macOS / Human Interface Guidelines   (Register: /srv/FreeSynergy/.scratch/woche-11-23/themes/REIHEN.md; Name VORSCHLAG, Klärung mit 8a)
+ * Herkunft der Zahlenwerte: https://developer.apple.com/design/human-interface-guidelines/ (color, typography, accessibility, materials)   Lizenz/Status der Quelle: proprietär (HIG © Apple Inc.); nur öffentlich dokumentierte Einzelzahlen als Fakten
+ * Beleg: woche-11-23/themes/quellen/APPLE-HIG.md
+ * Status: ungeprueft – Haiku-Auszug, Rollenzuordnung eigene Setzung; nur Einzelwerte (Fakten), keine Dateien, Schriften, Logos, Icons, Marken.
+ * Hinweis: SF Pro, SF Symbols und Apple-Marken sind nicht übernommen; nur einzelne, öffentlich dokumentierte Zahlenwerte. Zum Vergleich gedacht, eigene ID, eigenes Gesamtbild; vor Release vom Nutzer angesehen. Sehr dünn belegt: 5 von 16 Farbfeldern.
+ * Art: OVERLAY auf ein Basis-Theme (Palette/Maße/Radien); Block-Einträge je Component fehlen (ABDECKUNG.md). Laden: <id>.css + <id>.light.css ODER <id>.dark.css.
+ * Namen: Blinc-Tokens (--background, --surface, …) wo vorhanden; eigene --fs-* (VORGESCHLAGEN).
+ */
+
+/* Crisp: Maße, Radien, Schrift (beide Schemata) */
+:root {
+    --text-xs: 10px;   /* Caption 1 10/13 */
+    --text-base: 13px;   /* Body 13/16, macOS-Standard */
+    --text-xl: 15px;   /* Title 3 15/20 */
+    --text-2xl: 22px;   /* Title 1 22/26 (HIG „Headline“ wäre 13 pt Bold) */
+    --fs-height-control: 28px;   /* macOS-Bedienelement, Minimum 20 px */
+    --fs-height-control-dense: 20px;
+    --space-3: 12px;   /* Abstand um Elemente mit Rahmen */
+    --space-6: 24px;   /* ohne Rahmen */
+    --fs-contrast-text: 4.5;   /* Mindestkontrast Text; 3 ab 18 pt/fett */
+    --fs-glass-darken-clear: 0.35;   /* HIG materials: 35 % Abdunkelung bei klarem Glas */
+    /* Radien, Schatten, Fokusring, Glas-Blur, Zeilenhöhen, 4/8-Raster: nicht belegt */
+    /* Schrift: SF Pro nicht übernommen; Ersatz Inter (OFL) */
+    --fs-font-family: "Inter";
+}
+
+/* Gantt/Zeitleiste (Component `timeline`): ABGELEITET aus der Palette dieses Themes, NICHT aus dem Vorbild belegt (eigene Setzung, ungeprüft) */
+:root {
+    --fs-timeline-today: var(--accent);
+    --fs-timeline-bar: var(--accent);
+    --fs-timeline-bar-progress: color-mix(in srgb, var(--accent) 60%, var(--surface));
+    --fs-timeline-arrow: var(--text-secondary);
+    --fs-timeline-grid: var(--border);
+    --fs-timeline-weekend: color-mix(in srgb, var(--text-primary) 4%, var(--surface));
+    --fs-timeline-label: var(--text-primary);
+}
