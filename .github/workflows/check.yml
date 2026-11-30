@@ -1,0 +1,17 @@
+# Thin caller of the reusable check gate in fs-release: fmt, clippy (pedantic), tests and the coding rules on every push.
+# Pinned to the commit of tag v0.0.18 (never a branch).
+name: check
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: FreeSynergy-Net/fs-release/.github/workflows/check.yml@9eed5c95eb7311f2b68266a012ec778f51e3ac38 # v0.0.18
+    with:
+      # python3: build dependency of the stylo crates (foreign, build time only).
+      # libfontconfig1 + fonts-dejavu-core: the engine loads fontconfig at run time (dlopen); the render tests need a system font.
+      apt-packages: "python3 libfontconfig1 fonts-dejavu-core"
