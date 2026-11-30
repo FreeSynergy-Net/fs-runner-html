@@ -1142,7 +1142,7 @@ dependencies = [
 [[package]]
 name = "fs-interfaces"
 version = "0.3.0"
-source = "git+https://github.com/FreeSynergy-Net/fs-interfaces?rev=35a63fad62395bf1b9942ad35f3652648342772d#35a63fad62395bf1b9942ad35f3652648342772d"
+source = "git+https://github.com/FreeSynergy-Net/fs-interfaces?rev=d6abb5f2b645ef9d49f09c619cb90e97991e8839#d6abb5f2b645ef9d49f09c619cb90e97991e8839"
 dependencies = [
  "capnp",
  "fs-types 0.0.8",

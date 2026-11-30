@@ -33,6 +33,13 @@ fn render_over_the_socket_and_problems_as_data() {
 
         let lim = c.limits_request().send().promise.await.unwrap();
         assert!(lim.get().unwrap().get_limits().unwrap().get_max_pixels() * 4 < 64 * 1024 * 1024);
+        let l = lim.get().unwrap().get_limits().unwrap();
+        assert!(
+            l.get_max_html_bytes() > 0
+                && l.get_max_stylesheets() > 0
+                && l.get_max_stylesheet_bytes() > 0
+                && l.get_max_stylesheets_total_bytes() > 0
+        );
 
         let mut req = c.render_request();
         {

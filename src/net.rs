@@ -17,6 +17,7 @@ use base64::Engine as _;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 
 use crate::error::RenderError;
+use crate::limits::Limits;
 
 /// The most one file or `data:` address may hold.
 pub const MAX_RESOURCE: u64 = 32 * 1024 * 1024;
@@ -93,8 +94,8 @@ impl Root {
         Ok(rel.to_path_buf())
     }
 
-    /// Read the file `rel` (relative to the root): regular files only, at most [`MAX_RESOURCE`] bytes.
-    fn read_rel(&self, rel: &Path) -> Result<Vec<u8>, RenderError> {
+    /// Read the file `rel` (relative to the root): regular files only, at most `max` bytes (the size is checked before the read).
+    fn read_rel(&self, rel: &Path, max: u64) -> Result<Vec<u8>, RenderError> {
         let file = self.open_rel(rel)?;
         let meta = file
             .metadata()
@@ -105,19 +106,19 @@ impl Root {
                 rel.display()
             )));
         }
-        if meta.len() > MAX_RESOURCE {
+        if meta.len() > max {
             return Err(RenderError::too_large(format!(
-                "{} is larger than {MAX_RESOURCE} bytes",
+                "{} is larger than {max} bytes",
                 rel.display()
             )));
         }
         let mut buf = Vec::new();
-        file.take(MAX_RESOURCE + 1)
+        file.take(max + 1)
             .read_to_end(&mut buf)
             .map_err(|e| RenderError::invalid(format!("{}: {e}", rel.display())))?;
-        if buf.len() as u64 > MAX_RESOURCE {
+        if buf.len() as u64 > max {
             return Err(RenderError::too_large(format!(
-                "{} is larger than {MAX_RESOURCE} bytes",
+                "{} is larger than {max} bytes",
                 rel.display()
             )));
         }
@@ -237,17 +238,25 @@ pub struct Loaded {
     pub base: Option<String>,
 }
 
-/// Load the top address of a request. `file:` below the root; `data:`; any other scheme is refused as a whole (501 `render.html.net`).
+/// Load the top address of a request, at most `max_bytes` (a `file:` is measured before it is read, a `data:` after decoding). `file:` below the root; `data:`; any other scheme is refused as a whole (501 `render.html.net`).
 ///
 /// # Errors
 /// 501, 403, 400, 413 as the contract says.
-pub fn load_top(root: Option<&Root>, address: &str) -> Result<Loaded, RenderError> {
+pub fn load_top(root: Option<&Root>, address: &str, max_bytes: u64) -> Result<Loaded, RenderError> {
     let scheme = address.split(':').next().unwrap_or("").to_ascii_lowercase();
     match (scheme.as_str(), address.contains(':')) {
-        ("data", true) => Ok(Loaded {
-            bytes: decode_data(address)?.1,
-            base: root.and_then(Root::base_url),
-        }),
+        ("data", true) => {
+            let bytes = decode_data(address)?.1;
+            if bytes.len() as u64 > max_bytes {
+                return Err(RenderError::too_large(format!(
+                    "data: address is larger than {max_bytes} bytes"
+                )));
+            }
+            Ok(Loaded {
+                bytes,
+                base: root.and_then(Root::base_url),
+            })
+        }
         ("file", true) => {
             if !FILE_ACCESS {
                 return Err(RenderError::unsupported(FILE_CAPABILITY));
@@ -255,7 +264,7 @@ pub fn load_top(root: Option<&Root>, address: &str) -> Result<Loaded, RenderErro
             let root =
                 root.ok_or_else(|| RenderError::outside_root("root is empty: no file is read"))?;
             let rel = file_relative(root, address)?;
-            let bytes = root.read_rel(&rel)?;
+            let bytes = root.read_rel(&rel, max_bytes)?;
             let base = Url::from_file_path(root.path.join(&rel))
                 .ok()
                 .map(String::from);
@@ -279,19 +288,23 @@ pub struct SafeNet {
     root: Option<Arc<Root>>,
     warnings: Arc<Mutex<Vec<RenderError>>>,
     budget: Budget,
+    // Size limits of sub-resources by kind of file (the path decides; the fetch carries no kind).
+    max_css: u64,
+    max_html: u64,
 }
 
 impl SafeNet {
     /// A provider that reads below `root` (none: no file at all), with the default budget ([`MAX_FETCHES`], [`MAX_TOTAL_BYTES`]).
     #[must_use]
-    pub fn new(root: Option<Arc<Root>>) -> (Self, Arc<Mutex<Vec<RenderError>>>) {
-        Self::with_budget(root, MAX_FETCHES, MAX_TOTAL_BYTES)
+    pub fn new(root: Option<Arc<Root>>, limits: &Limits) -> (Self, Arc<Mutex<Vec<RenderError>>>) {
+        Self::with_budget(root, limits, MAX_FETCHES, MAX_TOTAL_BYTES)
     }
 
     /// As [`SafeNet::new`], with another budget (a test).
     #[must_use]
     pub fn with_budget(
         root: Option<Arc<Root>>,
+        limits: &Limits,
         max_fetches: usize,
         max_bytes: u64,
     ) -> (Self, Arc<Mutex<Vec<RenderError>>>) {
@@ -300,6 +313,8 @@ impl SafeNet {
             Self {
                 root,
                 warnings: warnings.clone(),
+                max_css: limits.max_stylesheet_bytes,
+                max_html: limits.max_html_bytes,
                 budget: Budget {
                     max_fetches,
                     max_bytes,
@@ -314,7 +329,13 @@ impl SafeNet {
 
     fn get(&self, url: &Url) -> Result<Vec<u8>, RenderError> {
         match url.scheme() {
-            "data" => Ok(decode_data(url.as_str())?.1),
+            "data" => {
+                let bytes = decode_data(url.as_str())?.1;
+                if bytes.len() as u64 > MAX_RESOURCE {
+                    return Err(RenderError::too_large("data: address is too large"));
+                }
+                Ok(bytes)
+            }
             "file" => {
                 if !FILE_ACCESS {
                     return Err(RenderError::unsupported(FILE_CAPABILITY));
@@ -323,9 +344,25 @@ impl SafeNet {
                     RenderError::outside_root(format!("{url}: root is empty, no file is read"))
                 })?;
                 let rel = file_relative(root, url.as_str())?;
-                root.read_rel(&rel)
+                root.read_rel(&rel, self.limit_for(url))
             }
             _ => Err(RenderError::unsupported("render.html.net")),
+        }
+    }
+
+    /// The size limit of a sub-resource: CSS files and HTML files have their own, everything else [`MAX_RESOURCE`].
+    fn limit_for(&self, url: &Url) -> u64 {
+        let ext = |e: &str| {
+            Path::new(url.path())
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case(e))
+        };
+        if ext("css") {
+            self.max_css.min(MAX_RESOURCE)
+        } else if ext("html") || ext("htm") {
+            self.max_html.min(MAX_RESOURCE)
+        } else {
+            MAX_RESOURCE
         }
     }
 
@@ -422,7 +459,7 @@ mod tests {
     }
 
     fn load(root: &Root, addr: &str) -> Result<Vec<u8>, RenderError> {
-        load_top(Some(root), addr).map(|l| l.bytes)
+        load_top(Some(root), addr, MAX_RESOURCE).map(|l| l.bytes)
     }
 
     #[test]
@@ -486,7 +523,10 @@ mod tests {
             (Kind::Unsupported, "render.html.net")
         );
         assert_eq!(
-            load_top(None, "file:a.css").err().unwrap().kind,
+            load_top(None, "file:a.css", MAX_RESOURCE)
+                .err()
+                .unwrap()
+                .kind,
             Kind::OutsideRoot
         );
         assert_eq!(

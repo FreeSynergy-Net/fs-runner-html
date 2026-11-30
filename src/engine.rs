@@ -17,12 +17,6 @@ use crate::error::RenderError;
 use crate::limits::{self, Limits};
 use crate::net::{self, Root, SafeNet};
 
-/// Most HTML text one request may carry, and most CSS text of all `userStylesheets` together.
-pub const MAX_HTML: usize = 16 * 1024 * 1024;
-/// See [`MAX_HTML`].
-pub const MAX_CSS: usize = 1024 * 1024;
-/// Most style sheets in one request.
-pub const MAX_SHEETS: usize = 32;
 /// Deepest nesting of elements a page may have. Layout and paint recurse over the depth; html5ever does not limit it (browsers cut at
 /// 512). Deeper is 413, found by an iterative walk before any recursion starts.
 pub const MAX_DEPTH: usize = 512;
@@ -136,16 +130,17 @@ fn nesting_depth(doc: &HtmlDocument, top: NodeId) -> usize {
 fn prepare_source(
     job: &RenderJob,
     root: Option<&Root>,
+    limits: &Limits,
 ) -> Result<(String, Option<String>), RenderError> {
     match &job.source {
         Source::Html(h) => {
-            if h.len() > MAX_HTML {
+            if h.len() as u64 > limits.max_html_bytes {
                 return Err(RenderError::too_large("html text is too large"));
             }
             Ok((h.clone(), root.and_then(Root::base_url)))
         }
         Source::Address(a) => {
-            let loaded = net::load_top(root, a)?;
+            let loaded = net::load_top(root, a, limits.max_html_bytes)?;
             let text = String::from_utf8(loaded.bytes)
                 .map_err(|_| RenderError::invalid("the page is not UTF-8"))?;
             Ok((text, loaded.base))
@@ -154,8 +149,18 @@ fn prepare_source(
 }
 
 /// The style sheets go behind the page as `<style>`; a text that could end the element or open another tag is refused.
-fn with_sheets(mut html: String, sheets: &[String]) -> Result<String, RenderError> {
-    if sheets.len() > MAX_SHEETS || sheets.iter().map(String::len).sum::<usize>() > MAX_CSS {
+fn with_sheets(
+    mut html: String,
+    sheets: &[String],
+    limits: &Limits,
+) -> Result<String, RenderError> {
+    let total: u64 = sheets.iter().map(|s| s.len() as u64).sum();
+    if sheets.len() as u64 > u64::from(limits.max_stylesheets)
+        || total > limits.max_stylesheets_total_bytes
+        || sheets
+            .iter()
+            .any(|s| s.len() as u64 > limits.max_stylesheet_bytes)
+    {
         return Err(RenderError::too_large("userStylesheets are too large"));
     }
     for s in sheets {
@@ -208,10 +213,10 @@ impl HtmlRenderer for BlitzCpu {
         } else {
             Some(Arc::new(Root::open(&job.root)?))
         };
-        let (html, base_url) = prepare_source(job, root.as_deref())?;
-        let html = with_sheets(html, &job.user_stylesheets)?;
+        let (html, base_url) = prepare_source(job, root.as_deref(), &self.limits)?;
+        let html = with_sheets(html, &job.user_stylesheets, &self.limits)?;
 
-        let (net, warnings) = SafeNet::new(root);
+        let (net, warnings) = SafeNet::new(root, &self.limits);
         let layout_h = plan
             .height
             .unwrap_or(CONTENT_VIEWPORT_HEIGHT.min(plan.max_height));
@@ -425,5 +430,48 @@ mod tests {
             "{:?}",
             p.warnings
         );
+    }
+
+    /// `maxHtmlBytes` holds for the document however it comes: text, `data:` (decoded) or `file:` (size before the read).
+    #[test]
+    fn html_limit_holds_for_every_way_the_document_comes() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("p.html"), "<p>0123456789</p>").unwrap();
+        let small = BlitzCpu::with_limits(Limits {
+            max_html_bytes: 10,
+            ..Limits::default()
+        });
+        let mut texts = vec![Source::Html("<p>0123456789</p>".into())];
+        texts.push(Source::Address(
+            "data:text/html,%3Cp%3E0123456789%3C/p%3E".into(),
+        ));
+        texts.push(Source::Address("file:p.html".into()));
+        for source in texts {
+            let mut j = job("");
+            j.source = source.clone();
+            j.root = d.path().to_str().unwrap().into();
+            let e = small.render(&j).unwrap_err();
+            assert_eq!(e.kind, Kind::TooLarge, "{source:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn stylesheet_limits_are_413() {
+        let l = Limits {
+            max_stylesheet_bytes: 4,
+            max_stylesheets: 2,
+            max_stylesheets_total_bytes: 6,
+            ..Limits::default()
+        };
+        let e = BlitzCpu::with_limits(l);
+        for sheets in [
+            vec!["p{}p{}"],
+            vec!["p{}", "p{}", "p{}"],
+            vec!["p{}", "p{ }"],
+        ] {
+            let mut j = job("<p>x</p>");
+            j.user_stylesheets = sheets.iter().map(ToString::to_string).collect();
+            assert_eq!(e.render(&j).unwrap_err().kind, Kind::TooLarge, "{sheets:?}");
+        }
     }
 }

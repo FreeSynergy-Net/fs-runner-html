@@ -5,10 +5,11 @@
 
 use fs_interfaces::common_capnp::UNSUPPORTED_PROBLEM_TYPE;
 use fs_interfaces::render_capnp::{
-    INVALID_REQUEST_PROBLEM_TYPE, OUTSIDE_ROOT_PROBLEM_TYPE, TOO_LARGE_PROBLEM_TYPE,
+    DEADLINE_PROBLEM_TYPE, INVALID_REQUEST_PROBLEM_TYPE, OUTSIDE_ROOT_PROBLEM_TYPE,
+    TOO_LARGE_PROBLEM_TYPE,
 };
 
-/// Which of the four problem types of the contract.
+/// Which of the five problem types of the contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// 400, `invalidRequestProblemType`.
@@ -17,6 +18,8 @@ pub enum Kind {
     OutsideRoot,
     /// 413, `tooLargeProblemType`.
     TooLarge,
+    /// 504, `deadlineProblemType`.
+    Deadline,
     /// 501, `unsupportedProblemType` of `common.capnp`.
     Unsupported,
 }
@@ -54,6 +57,11 @@ impl RenderError {
         Self::new(Kind::TooLarge, detail)
     }
 
+    /// 504: the render took longer than the deadline.
+    pub fn deadline(detail: impl Into<String>) -> Self {
+        Self::new(Kind::Deadline, detail)
+    }
+
     #[must_use]
     /// 501 for a capability that is never offered (`render.html.net`, `render.html.script`).
     pub fn unsupported(capability: &str) -> Self {
@@ -67,6 +75,7 @@ impl RenderError {
             Kind::Invalid => INVALID_REQUEST_PROBLEM_TYPE,
             Kind::OutsideRoot => OUTSIDE_ROOT_PROBLEM_TYPE,
             Kind::TooLarge => TOO_LARGE_PROBLEM_TYPE,
+            Kind::Deadline => DEADLINE_PROBLEM_TYPE,
             Kind::Unsupported => UNSUPPORTED_PROBLEM_TYPE,
         }
     }
@@ -78,6 +87,7 @@ impl RenderError {
             Kind::Invalid => 400,
             Kind::OutsideRoot => 403,
             Kind::TooLarge => 413,
+            Kind::Deadline => 504,
             Kind::Unsupported => 501,
         }
     }
@@ -89,6 +99,7 @@ impl RenderError {
             Kind::Invalid => "invalid request",
             Kind::OutsideRoot => "outside the root",
             Kind::TooLarge => "too large",
+            Kind::Deadline => "deadline exceeded",
             Kind::Unsupported => "not supported",
         }
     }

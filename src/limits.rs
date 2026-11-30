@@ -15,6 +15,14 @@ pub struct Limits {
     pub max_pixels: u64,
     /// Device pixels per CSS pixel.
     pub max_scale: f32,
+    /// Bytes of the HTML document (`Source.html`, or the file / `data:` address, decoded).
+    pub max_html_bytes: u64,
+    /// Bytes of one style sheet (a `userStylesheets` entry, or a CSS file the page loads).
+    pub max_stylesheet_bytes: u64,
+    /// Entries of `userStylesheets`.
+    pub max_stylesheets: u32,
+    /// Bytes of all `userStylesheets` entries together.
+    pub max_stylesheets_total_bytes: u64,
 }
 
 impl Default for Limits {
@@ -24,6 +32,10 @@ impl Default for Limits {
             max_height: 8192,
             max_pixels: 8_000_000, // 32 MB of RGBA
             max_scale: 4.0,
+            max_html_bytes: 16 * 1024 * 1024,
+            max_stylesheet_bytes: 1024 * 1024,
+            max_stylesheets: 32,
+            max_stylesheets_total_bytes: 1024 * 1024,
         }
     }
 }
@@ -54,6 +66,16 @@ pub fn plan(
     surface_max_height: u32,
     scale: f32,
 ) -> Result<Plan, RenderError> {
+    // 0 in @0 to @3 is not "no limit": the provider offers nothing of that kind (contract).
+    if limits.max_width == 0
+        || limits.max_height == 0
+        || limits.max_pixels == 0
+        || limits.max_scale <= 0.0
+    {
+        return Err(RenderError::too_large(
+            "this provider offers no picture size (a limit is 0)",
+        ));
+    }
     if width == 0 {
         return Err(RenderError::invalid("surface.width is 0"));
     }
@@ -233,6 +255,7 @@ mod tests {
             max_height: u32::MAX,
             max_pixels: u64::MAX,
             max_scale: 4.0,
+            ..Limits::default()
         };
         assert_eq!(
             plan(&l, 65_536, 10, 0, 1.0).unwrap_err().kind,
@@ -261,11 +284,37 @@ mod tests {
             max_height: u32::MAX,
             max_pixels: u64::MAX,
             max_scale: f32::MAX,
+            ..Limits::default()
         };
         let e = plan(&l, u32::MAX, 0, 0, 4.0).unwrap_err();
         assert_eq!(e.kind, Kind::TooLarge);
         let p = plan(&l, 60_000, 0, 0, 1.0).unwrap();
         // a u32 height overflow is 413 too:
         assert_eq!(device_size(&l, &p, 5.0e9).unwrap_err().kind, Kind::TooLarge);
+    }
+
+    /// 0 in the first four fields is not "no limit": the provider offers nothing of that kind (contract).
+    #[test]
+    fn a_zero_limit_refuses_everything_with_413() {
+        for l in [
+            Limits {
+                max_width: 0,
+                ..lim()
+            },
+            Limits {
+                max_height: 0,
+                ..lim()
+            },
+            Limits {
+                max_pixels: 0,
+                ..lim()
+            },
+            Limits {
+                max_scale: 0.0,
+                ..lim()
+            },
+        ] {
+            assert_eq!(plan(&l, 10, 10, 0, 1.0).unwrap_err().kind, Kind::TooLarge);
+        }
     }
 }

@@ -12,8 +12,9 @@ use capnp_rpc::new_client;
 use fs_interfaces::common_capnp::problem;
 use fs_interfaces::render_capnp::{self, ColorScheme, renderer, source};
 
-use crate::engine::{HtmlRenderer, MAX_CSS, MAX_HTML, MAX_SHEETS, Picture, RenderJob, Source};
+use crate::engine::{HtmlRenderer, Picture, RenderJob, Source};
 use crate::error::RenderError;
+use crate::limits::Limits;
 
 /// Version of the contract this service speaks (draft, `render.capnp` 0.1).
 pub const CONTRACT_VERSION: &str = "0.1";
@@ -31,7 +32,7 @@ pub const EXIT_DEADLINE: i32 = 75;
 const GRACE: Duration = Duration::from_millis(500);
 
 /// Pattern: Watchdog - what happens when a render is too slow. A thread cannot be stopped, so the process is the border: the
-/// caller gets a problem (413, detail names the deadline), and after a short grace `expire` ends the process.
+/// caller gets a problem (504, `deadlineProblemType`), and after a short grace `expire` ends the process.
 #[derive(Clone, Copy)]
 pub struct Guard {
     /// Longest time one render may take.
@@ -112,7 +113,10 @@ fn write_problem(e: &RenderError, mut p: problem::Builder<'_>) {
     p.set_status(e.status());
 }
 
-fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJob, RenderError> {
+fn read_job(
+    request: render_capnp::render_request::Reader<'_>,
+    limits: &Limits,
+) -> Result<RenderJob, RenderError> {
     let bad = |e: capnp::Error| RenderError::invalid(format!("request: {e}"));
     let source = match request
         .get_source()
@@ -122,7 +126,7 @@ fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJ
     {
         source::Which::Html(t) => Source::Html({
             let t = t.map_err(bad)?;
-            if t.len() > MAX_HTML {
+            if t.len() as u64 > limits.max_html_bytes {
                 return Err(RenderError::too_large("html text is too large"));
             }
             t.to_string()
@@ -146,15 +150,16 @@ fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJ
     let dark = matches!(request.get_color_scheme(), Ok(ColorScheme::Dark));
     let sheets = request.get_user_stylesheets().map_err(bad)?;
     // Limits before anything is copied: a list of millions of texts must not be multiplied in memory first.
-    if sheets.len() as usize > MAX_SHEETS {
+    if sheets.len() > limits.max_stylesheets {
         return Err(RenderError::too_large("too many userStylesheets"));
     }
-    let mut css_bytes = 0_usize;
+    let mut css_bytes = 0_u64;
     let mut user_stylesheets = Vec::new();
     for i in 0..sheets.len() {
         let s = sheets.get(i).map_err(bad)?;
-        css_bytes = css_bytes.saturating_add(s.len());
-        if css_bytes > MAX_CSS {
+        let len = s.len() as u64;
+        css_bytes = css_bytes.saturating_add(len);
+        if len > limits.max_stylesheet_bytes || css_bytes > limits.max_stylesheets_total_bytes {
             return Err(RenderError::too_large("userStylesheets are too large"));
         }
         user_stylesheets.push(
@@ -215,7 +220,7 @@ async fn render_exclusive(
             {
                 deliver(
                     &watch,
-                    Err(RenderError::too_large(format!(
+                    Err(RenderError::deadline(format!(
                         "the render took longer than {} s (deadline); the service restarts",
                         guard.deadline.as_secs()
                     ))),
@@ -265,6 +270,10 @@ impl renderer::Server for RendererService {
         out.set_max_height(l.max_height);
         out.set_max_pixels(l.max_pixels);
         out.set_max_scale(l.max_scale);
+        out.set_max_html_bytes(l.max_html_bytes);
+        out.set_max_stylesheet_bytes(l.max_stylesheet_bytes);
+        out.set_max_stylesheets(l.max_stylesheets);
+        out.set_max_stylesheets_total_bytes(l.max_stylesheets_total_bytes);
         Ok(())
     }
 
@@ -273,7 +282,7 @@ impl renderer::Server for RendererService {
         params: renderer::RenderParams,
         mut results: renderer::RenderResults,
     ) -> Done {
-        let job = read_job(params.get()?.get_request()?);
+        let job = read_job(params.get()?.get_request()?, &self.engine.limits());
         let outcome = match job {
             Err(e) => Err(e),
             Ok(job) => {
@@ -416,7 +425,7 @@ mod tests {
         let out = run_one(Arc::new(Slow::default()), some_job(), guard)
             .unwrap()
             .unwrap_err();
-        assert_eq!(out.kind, crate::error::Kind::TooLarge);
+        assert_eq!(out.kind, crate::error::Kind::Deadline);
         assert!(out.detail.contains("deadline"), "{out}");
         assert!(
             started.elapsed() < Duration::from_millis(290),
@@ -477,11 +486,12 @@ mod tests {
         let mut req = msg.init_root::<render_capnp::render_request::Builder>();
         req.reborrow().init_source().set_html("x");
         req.reborrow().init_surface().set_width(10);
-        let mut sheets = req.reborrow().init_user_stylesheets(MAX_SHEETS as u32 + 1);
-        for i in 0..=MAX_SHEETS as u32 {
+        let n = Limits::default().max_stylesheets + 1;
+        let mut sheets = req.reborrow().init_user_stylesheets(n);
+        for i in 0..n {
             sheets.set(i, "p{}");
         }
-        let e = read_job(req.into_reader()).unwrap_err();
+        let e = read_job(req.into_reader(), &Limits::default()).unwrap_err();
         assert_eq!(e.kind, Kind::TooLarge, "{e}");
     }
 }

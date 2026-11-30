@@ -9,7 +9,7 @@ rust-version = "1.89"
 
 [dependencies]
 # Contract (render.capnp) by rev; nothing there is changed.
-fs-interfaces = { git = "https://github.com/FreeSynergy-Net/fs-interfaces", rev = "35a63fad62395bf1b9942ad35f3652648342772d", version = "0.3.0" }
+fs-interfaces = { git = "https://github.com/FreeSynergy-Net/fs-interfaces", rev = "d6abb5f2b645ef9d49f09c619cb90e97991e8839", version = "0.3.0" }
 fs-rpc = { git = "https://github.com/FreeSynergy-Net/fs-rpc", rev = "9585ed181fc98db7e504272f451a10245dca7f1a", version = "0.1.4" }
 capnp = "0.27"
 capnp-rpc = "0.27"
