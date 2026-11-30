@@ -10,6 +10,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -264,21 +265,48 @@ pub fn load_top(root: Option<&Root>, address: &str) -> Result<Loaded, RenderErro
     }
 }
 
+/// What one render may fetch together; once used up nothing more is loaded.
+struct Budget {
+    max_fetches: usize,
+    max_bytes: u64,
+    fetches: AtomicUsize,
+    bytes: AtomicU64,
+    tripped: AtomicBool,
+}
+
 /// The engine's `NetProvider`: the same two rules for every sub-resource, refusals go into `warnings`; the picture is still made.
 pub struct SafeNet {
     root: Option<Arc<Root>>,
     warnings: Arc<Mutex<Vec<RenderError>>>,
+    budget: Budget,
 }
 
 impl SafeNet {
-    /// A provider that reads below `root` (none: no file at all).
+    /// A provider that reads below `root` (none: no file at all), with the default budget ([`MAX_FETCHES`], [`MAX_TOTAL_BYTES`]).
     #[must_use]
     pub fn new(root: Option<Arc<Root>>) -> (Self, Arc<Mutex<Vec<RenderError>>>) {
+        Self::with_budget(root, MAX_FETCHES, MAX_TOTAL_BYTES)
+    }
+
+    /// As [`SafeNet::new`], with another budget (a test).
+    #[must_use]
+    pub fn with_budget(
+        root: Option<Arc<Root>>,
+        max_fetches: usize,
+        max_bytes: u64,
+    ) -> (Self, Arc<Mutex<Vec<RenderError>>>) {
         let warnings = Arc::new(Mutex::new(Vec::new()));
         (
             Self {
                 root,
                 warnings: warnings.clone(),
+                budget: Budget {
+                    max_fetches,
+                    max_bytes,
+                    fetches: AtomicUsize::new(0),
+                    bytes: AtomicU64::new(0),
+                    tripped: AtomicBool::new(false),
+                },
             },
             warnings,
         )
@@ -300,20 +328,64 @@ impl SafeNet {
             _ => Err(RenderError::unsupported("render.html.net")),
         }
     }
+
+    fn warn(&self, w: RenderError) {
+        if let Ok(mut list) = self.warnings.lock()
+            && list.len() < 64
+        {
+            list.push(w);
+        }
+    }
+
+    /// Count one fetch; `false` once the budget is used up (ONE warning line the first time, none after).
+    fn spend_fetch(&self) -> bool {
+        let n = self.budget.fetches.fetch_add(1, Ordering::Relaxed);
+        if n >= self.budget.max_fetches {
+            return self.trip();
+        }
+        !self.budget.tripped.load(Ordering::Relaxed)
+    }
+
+    /// Count `len` bytes; `false` when they do not fit the budget any more.
+    fn spend_bytes(&self, len: usize) -> bool {
+        let total = self
+            .budget
+            .bytes
+            .fetch_add(len as u64, Ordering::Relaxed)
+            .saturating_add(len as u64);
+        if total > self.budget.max_bytes {
+            self.trip();
+            return false;
+        }
+        true
+    }
+
+    fn trip(&self) -> bool {
+        if !self.budget.tripped.swap(true, Ordering::Relaxed) {
+            self.warn(RenderError::too_large(format!(
+                "resource budget used up ({} fetches, {} bytes): nothing more is loaded",
+                self.budget.max_fetches, self.budget.max_bytes
+            )));
+        }
+        false
+    }
 }
 
 impl NetProvider for SafeNet {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
+        if !self.spend_fetch() {
+            handler.error(url, "resource budget used up".into());
+            return;
+        }
         match self.get(&request.url) {
-            Ok(bytes) => handler.bytes(url, Bytes::from(bytes)),
+            Ok(bytes) if self.spend_bytes(bytes.len()) => handler.bytes(url, Bytes::from(bytes)),
+            Ok(_) => handler.error(url, "resource budget used up".into()),
             Err(e) => {
-                let shown = RenderError::new(e.kind, format!("{}: {}", short(&url), e.detail));
-                if let Ok(mut w) = self.warnings.lock()
-                    && w.len() < 64
-                {
-                    w.push(shown);
-                }
+                self.warn(RenderError::new(
+                    e.kind,
+                    format!("{}: {}", short(&url), e.detail),
+                ));
                 handler.error(url, e.detail);
             }
         }

@@ -337,6 +337,29 @@ mod tests {
         );
     }
 
+    /// A style sheet that imports itself four times: without a budget this is 4^16 parses (Blitz limits only the depth).
+    #[test]
+    fn import_bomb_is_stopped_by_the_budget_with_one_warning() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("a.css"),
+            "@import 'a.css'; @import 'a.css'; @import 'a.css'; @import 'a.css'; p{color:red}",
+        )
+        .unwrap();
+        let mut j = job("<link rel=stylesheet href='file:a.css'><p>hi</p>");
+        j.root = d.path().to_str().unwrap().into();
+        let started = std::time::Instant::now();
+        let p = BlitzCpu::default().render(&j).unwrap();
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+        let budget: Vec<_> = p
+            .warnings
+            .iter()
+            .filter(|w| w.detail.contains("budget"))
+            .collect();
+        assert_eq!(budget.len(), 1, "{:?}", p.warnings);
+        assert_eq!(budget[0].kind, Kind::TooLarge);
+    }
+
     #[test]
     fn file_sub_resource_outside_root_is_a_warning_not_an_error() {
         let d = tempfile::tempdir().unwrap();
