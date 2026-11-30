@@ -18,10 +18,10 @@ fs-runner-html --check render.html\n\
 fs-runner-html render --root DIR --url ADDRESS|--html FILE --width N [--height N] [--scale F] [--scheme light|dark] [--css FILE]... --out FILE.png";
 
 fn main() {
-    std::process::exit(run(std::env::args_os().skip(1).collect()));
+    std::process::exit(run(&std::env::args_os().skip(1).collect::<Vec<_>>()));
 }
 
-fn run(args: Vec<OsString>) -> i32 {
+fn run(args: &[OsString]) -> i32 {
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
