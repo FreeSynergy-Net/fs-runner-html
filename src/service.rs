@@ -12,7 +12,7 @@ use capnp_rpc::new_client;
 use fs_interfaces::common_capnp::problem;
 use fs_interfaces::render_capnp::{self, ColorScheme, renderer, source};
 
-use crate::engine::{HtmlRenderer, Picture, RenderJob, Source};
+use crate::engine::{HtmlRenderer, MAX_CSS, MAX_HTML, MAX_SHEETS, Picture, RenderJob, Source};
 use crate::error::RenderError;
 
 /// Version of the contract this service speaks (draft, `render.capnp` 0.1).
@@ -120,11 +120,14 @@ fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJ
         .which()
         .map_err(|e| RenderError::invalid(e.to_string()))?
     {
-        source::Which::Html(t) => Source::Html(
-            t.map_err(bad)?
-                .to_string()
-                .map_err(|e| RenderError::invalid(e.to_string()))?,
-        ),
+        source::Which::Html(t) => Source::Html({
+            let t = t.map_err(bad)?;
+            if t.len() > MAX_HTML {
+                return Err(RenderError::too_large("html text is too large"));
+            }
+            t.to_string()
+                .map_err(|e| RenderError::invalid(e.to_string()))?
+        }),
         source::Which::Address(t) => Source::Address(
             t.map_err(bad)?
                 .to_string()
@@ -142,9 +145,18 @@ fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJ
     let surface = request.get_surface().map_err(bad)?;
     let dark = matches!(request.get_color_scheme(), Ok(ColorScheme::Dark));
     let sheets = request.get_user_stylesheets().map_err(bad)?;
+    // Limits before anything is copied: a list of millions of texts must not be multiplied in memory first.
+    if sheets.len() as usize > MAX_SHEETS {
+        return Err(RenderError::too_large("too many userStylesheets"));
+    }
+    let mut css_bytes = 0_usize;
     let mut user_stylesheets = Vec::new();
     for i in 0..sheets.len() {
         let s = sheets.get(i).map_err(bad)?;
+        css_bytes = css_bytes.saturating_add(s.len());
+        if css_bytes > MAX_CSS {
+            return Err(RenderError::too_large("userStylesheets are too large"));
+        }
         user_stylesheets.push(
             s.to_string()
                 .map_err(|e| RenderError::invalid(e.to_string()))?,
@@ -454,5 +466,20 @@ mod tests {
         for bad in ["0", "-1", "abc", "", "1.5"] {
             assert!(deadline_from(Some(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn read_job_checks_the_limits_before_copying() {
+        use crate::error::Kind;
+        let mut msg = capnp::message::Builder::new_default();
+        let mut req = msg.init_root::<render_capnp::render_request::Builder>();
+        req.reborrow().init_source().set_html("x");
+        req.reborrow().init_surface().set_width(10);
+        let mut sheets = req.reborrow().init_user_stylesheets(MAX_SHEETS as u32 + 1);
+        for i in 0..=MAX_SHEETS as u32 {
+            sheets.set(i, "p{}");
+        }
+        let e = read_job(req.into_reader()).unwrap_err();
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
     }
 }

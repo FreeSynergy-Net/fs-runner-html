@@ -326,13 +326,16 @@ mod tests {
 
     #[test]
     fn alpha_is_straight() {
-        let j = job("<html><body style='margin:0;background:rgba(255,0,0,0.5)'></body></html>");
+        let j = job("<html><body style='margin:0;background:rgba(200,100,50,0.5)'></body></html>");
         let p = BlitzCpu::default().render(&j).unwrap();
         assert_eq!(p.rgba8.len(), 40 * 20 * 4);
         let px = &p.rgba8[(10 * 40 + 20) * 4..][..4];
-        // straight alpha: red stays about 255 while alpha is about 128
+        // straight alpha: the colour stays (200, 100, 50) while alpha is about 128; a second un-premultiply would lift it to 255
         assert!(
-            px[0] >= 250 && (126..=130).contains(&px[3]) && px[1] == 0,
+            (198..=202).contains(&px[0])
+                && (98..=102).contains(&px[1])
+                && (48..=52).contains(&px[2])
+                && (126..=130).contains(&px[3]),
             "{px:?}"
         );
     }
