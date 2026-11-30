@@ -29,7 +29,7 @@ fn render_over_the_socket_and_problems_as_data() {
 
         let report = c.support_report_request().send().promise.await.unwrap();
         let report = report.get().unwrap().get_report().unwrap();
-        assert_eq!(report.get_entries().unwrap().len(), 3);
+        assert_eq!(report.get_entries().unwrap().len(), 4);
 
         let lim = c.limits_request().send().promise.await.unwrap();
         assert!(lim.get().unwrap().get_limits().unwrap().get_max_pixels() * 4 < 64 * 1024 * 1024);

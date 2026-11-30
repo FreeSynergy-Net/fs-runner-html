@@ -162,12 +162,20 @@ impl HtmlRenderer for BlitzCpu {
 
     fn support(&self) -> Capabilities {
         let mut c = Capabilities::new("fs-runner-html");
-        c.supported("render.html")
-            .unsupported(
-                "render.html.net",
-                "network is off by design: only data: and file: below root are read",
-            )
-            .unsupported("render.html.script", "no script engine, by design");
+        c.supported("render.html");
+        if net::FILE_ACCESS {
+            c.supported(net::FILE_CAPABILITY);
+        } else {
+            c.unsupported(
+                net::FILE_CAPABILITY,
+                "no safe way to open files below a root on this system (Linux only); file: is refused",
+            );
+        }
+        c.unsupported(
+            "render.html.net",
+            "network is off by design: only data: and file: below root are read",
+        )
+        .unsupported("render.html.script", "no script engine, by design");
         c
     }
 
@@ -284,6 +292,19 @@ mod tests {
         assert!(c.is_supported("render.html"));
         assert!(c.why_not("render.html.net").is_some());
         assert!(c.why_not("render.html.script").is_some());
+    }
+
+    #[test]
+    fn file_capability_follows_the_platform() {
+        let c = BlitzCpu::default().support();
+        assert_eq!(
+            c.is_supported("render.html.file"),
+            cfg!(target_os = "linux")
+        );
+        assert_eq!(
+            c.why_not("render.html.file").is_some(),
+            !cfg!(target_os = "linux")
+        );
     }
 
     #[test]
