@@ -3,7 +3,9 @@
 //! Pattern: Proxy (a protection proxy in front of the file system) behind the engine's `NetProvider` port - the engine asks, this
 //! decides. A file is opened ONCE, with the kernel resolving the path below an open directory handle (`openat2` with
 //! `RESOLVE_BENEATH`): there is no string comparison of paths and no gap between check and use; `..`, absolute links and links
-//! that lead out end in 403. Other systems without `openat2` fall back to canonicalising (documented, not atomic).
+//! that lead out end in 403. Systems without `openat2` (everything but Linux) do not read files at all: `file:` is refused
+//! with 501 `render.html.file` (fail closed; a canonicalise-then-open fallback has a gap between check and use).
+//! Per render the provider keeps a budget (number of fetches, bytes together): beyond it nothing more is loaded.
 
 use std::fs::File;
 use std::io::Read;
@@ -17,6 +19,14 @@ use crate::error::RenderError;
 
 /// The most one file or `data:` address may hold.
 pub const MAX_RESOURCE: u64 = 32 * 1024 * 1024;
+/// Most fetches (also failed ones) of one render; limits the width of `@import` and iframe bombs (Blitz limits only the depth).
+pub const MAX_FETCHES: usize = 256;
+/// Most bytes of all resources of one render together.
+pub const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+/// Capability id of reading files below a root.
+pub const FILE_CAPABILITY: &str = "render.html.file";
+/// Whether this build can read `file:` addresses safely (Linux: `openat2`).
+pub const FILE_ACCESS: bool = cfg!(target_os = "linux");
 
 /// An open directory below which files may be read.
 pub struct Root {
@@ -138,23 +148,9 @@ impl Root {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn open_rel(&self, rel: &Path) -> Result<File, RenderError> {
-        // Fallback without openat2: canonicalise, compare, open (not free of a gap between check and use).
-        let full = self.path.join(rel);
-        let real = full
-            .canonicalize()
-            .map_err(|e| RenderError::invalid(format!("{}: {e}", rel.display())))?;
-        let root = self
-            .path
-            .canonicalize()
-            .map_err(|e| RenderError::invalid(format!("root: {e}")))?;
-        if !real.starts_with(&root) {
-            return Err(RenderError::outside_root(format!(
-                "{} leads out of the root",
-                rel.display()
-            )));
-        }
-        File::open(real).map_err(|e| RenderError::invalid(format!("{}: {e}", rel.display())))
+    fn open_rel(&self, _rel: &Path) -> Result<File, RenderError> {
+        // No atomic "open below this directory" here: fail closed instead of a racy fallback.
+        Err(RenderError::unsupported(FILE_CAPABILITY))
     }
 }
 
@@ -252,6 +248,9 @@ pub fn load_top(root: Option<&Root>, address: &str) -> Result<Loaded, RenderErro
             base: root.and_then(Root::base_url),
         }),
         ("file", true) => {
+            if !FILE_ACCESS {
+                return Err(RenderError::unsupported(FILE_CAPABILITY));
+            }
             let root =
                 root.ok_or_else(|| RenderError::outside_root("root is empty: no file is read"))?;
             let rel = file_relative(root, address)?;
@@ -289,6 +288,9 @@ impl SafeNet {
         match url.scheme() {
             "data" => Ok(decode_data(url.as_str())?.1),
             "file" => {
+                if !FILE_ACCESS {
+                    return Err(RenderError::unsupported(FILE_CAPABILITY));
+                }
                 let root = self.root.as_deref().ok_or_else(|| {
                     RenderError::outside_root(format!("{url}: root is empty, no file is read"))
                 })?;
