@@ -84,6 +84,12 @@ pub fn plan(
         m => m.min(limits.max_height),
     };
     let device_width = device_extent(width, scale)?;
+    if device_width > u32::from(u16::MAX) {
+        return Err(RenderError::too_large(format!(
+            "device width {device_width} > {} (the painter takes 16 bit sizes)",
+            u16::MAX
+        )));
+    }
     let plan = Plan {
         width,
         height: (height != 0).then_some(height),
@@ -130,6 +136,13 @@ pub fn device_size(
             v as u32
         }
     };
+    if h > u32::from(u16::MAX) || plan.device_width > u32::from(u16::MAX) {
+        return Err(RenderError::too_large(format!(
+            "device size {} x {h} > {} (the painter takes 16 bit sizes)",
+            plan.device_width,
+            u16::MAX
+        )));
+    }
     let w = plan.device_width;
     let pixels = u64::from(w) * u64::from(h);
     if pixels > limits.max_pixels {
@@ -212,6 +225,35 @@ mod tests {
         );
     }
 
+    /// The painter cuts the width to 16 bit and the engine computes w * h * 4 in 32 bit: bigger sizes are 413 before drawing.
+    #[test]
+    fn sizes_above_16_bit_are_413() {
+        let l = Limits {
+            max_width: u32::MAX,
+            max_height: u32::MAX,
+            max_pixels: u64::MAX,
+            max_scale: 4.0,
+        };
+        assert_eq!(
+            plan(&l, 65_536, 10, 0, 1.0).unwrap_err().kind,
+            Kind::TooLarge
+        );
+        assert_eq!(
+            plan(&l, 20_000, 10, 0, 4.0).unwrap_err().kind,
+            Kind::TooLarge
+        );
+        assert_eq!(
+            plan(&l, 10, 65_536, 0, 1.0).unwrap_err().kind,
+            Kind::TooLarge
+        );
+        let p = plan(&l, 65_535, 0, 0, 1.0).unwrap();
+        assert_eq!(device_size(&l, &p, 65_535.0).unwrap(), (65_535, 65_535));
+        assert_eq!(
+            device_size(&l, &p, 65_536.0).unwrap_err().kind,
+            Kind::TooLarge
+        );
+    }
+
     #[test]
     fn overflow_is_413_not_a_wrap() {
         let l = Limits {
@@ -222,8 +264,8 @@ mod tests {
         };
         let e = plan(&l, u32::MAX, 0, 0, 4.0).unwrap_err();
         assert_eq!(e.kind, Kind::TooLarge);
-        let p = plan(&l, 4_000_000, 0, 0, 1.0).unwrap();
-        // 4e6 * 4e9 * 4 does not fit in usize on 64 bit? 6.4e16 does; but u32 height overflow does not:
+        let p = plan(&l, 60_000, 0, 0, 1.0).unwrap();
+        // a u32 height overflow is 413 too:
         assert_eq!(device_size(&l, &p, 5.0e9).unwrap_err().kind, Kind::TooLarge);
     }
 }
