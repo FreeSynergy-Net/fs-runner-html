@@ -11,7 +11,7 @@ use fs_rpc::{
     MODULE_IDLE, ServerIdentity, Serving, Shared, default_socket, run_until_signal_serving,
 };
 use fs_runner_html::engine::{BlitzCpu, HtmlRenderer, RenderJob, Source};
-use fs_runner_html::service::RendererService;
+use fs_runner_html::service::{DEADLINE_ENV, Guard, RendererService};
 
 const USAGE: &str = "fs-runner-html serve [--socket PATH]\n\
 fs-runner-html --check render.html\n\
@@ -72,9 +72,26 @@ fn serve(args: &[String]) -> i32 {
     let identity = ServerIdentity::new("fs-runner-html", env!("CARGO_PKG_VERSION"));
     // A module service ends after a minute without a user; the launcher starts it again when it is needed.
     let serving = Serving::new(identity).with_idle_timeout(MODULE_IDLE);
+    let deadline =
+        match fs_runner_html::service::deadline_from(std::env::var(DEADLINE_ENV).ok().as_deref()) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("fs-runner-html serve: {e}");
+                return 2;
+            }
+        };
+    let guard = Guard {
+        deadline,
+        ..Guard::default()
+    };
     let engine: Arc<dyn HtmlRenderer> = Arc::new(BlitzCpu::default());
     let served = run_until_signal_serving(&socket, serving, || async move {
-        Ok(Shared(RendererService::new(engine).into_client().client))
+        Ok(Shared(
+            RendererService::new(engine)
+                .with_guard(guard)
+                .into_client()
+                .client,
+        ))
     });
     match served {
         Ok(()) => 0,

@@ -5,7 +5,8 @@
 //! (`fs-tasks-server`): the transport (`fs-rpc`) checks who calls, serves, and ends the process after a minute without a user.
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use capnp_rpc::new_client;
 use fs_interfaces::common_capnp::problem;
@@ -17,11 +18,66 @@ use crate::error::RenderError;
 /// Version of the contract this service speaks (draft, `render.capnp` 0.1).
 pub const CONTRACT_VERSION: &str = "0.1";
 
+/// Stack of the thread that draws. Taffy layout and painting recurse over the depth of the page and html5ever does not limit
+/// the nesting, so the 2 MiB of a pool thread are too few; 64 MiB is only reserved address space and is touched when used.
+pub const RENDER_STACK: usize = 64 * 1024 * 1024;
+/// A render that takes longer ends the process (see [`Guard`]); this is the default, `FS_RUNNER_HTML_DEADLINE_SECS` sets another.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
+/// Name of the environment variable that sets the deadline in seconds.
+pub const DEADLINE_ENV: &str = "FS_RUNNER_HTML_DEADLINE_SECS";
+/// Exit code after a missed deadline (`EX_TEMPFAIL`: try again; the launcher starts the service again).
+pub const EXIT_DEADLINE: i32 = 75;
+/// Time between the answer "too slow" and the end of the process, so the answer can leave.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// Pattern: Watchdog - what happens when a render is too slow. A thread cannot be stopped, so the process is the border: the
+/// caller gets a problem (413, detail names the deadline), and after a short grace `expire` ends the process.
+#[derive(Clone, Copy)]
+pub struct Guard {
+    /// Longest time one render may take.
+    pub deadline: Duration,
+    /// Called after the grace when the deadline is missed; the default ends the process with [`EXIT_DEADLINE`].
+    pub expire: fn(),
+}
+
+fn exit_process() {
+    eprintln!(
+        "fs-runner-html: a render missed its deadline; ending the process (exit {EXIT_DEADLINE})"
+    );
+    std::process::exit(EXIT_DEADLINE);
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            deadline: DEFAULT_DEADLINE,
+            expire: exit_process,
+        }
+    }
+}
+
+/// The deadline from the value of [`DEADLINE_ENV`] (`None` = not set = default).
+///
+/// # Errors
+/// Text for a value that is not a whole number of seconds above 0.
+pub fn deadline_from(value: Option<&str>) -> Result<Duration, String> {
+    match value {
+        None => Ok(DEFAULT_DEADLINE),
+        Some(v) => match v.trim().parse::<u64>() {
+            Ok(s) if s > 0 => Ok(Duration::from_secs(s)),
+            _ => Err(format!(
+                "{DEADLINE_ENV} must be a whole number of seconds above 0, not {v:?}"
+            )),
+        },
+    }
+}
+
 /// The root capability of the runner.
 pub struct RendererService {
     engine: Arc<dyn HtmlRenderer>,
     // One picture at a time: a page can take much memory, and the engine is not asked to share.
     gate: Arc<tokio::sync::Semaphore>,
+    guard: Guard,
 }
 
 impl RendererService {
@@ -31,7 +87,15 @@ impl RendererService {
         Self {
             engine,
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
+            guard: Guard::default(),
         }
+    }
+
+    /// Another [`Guard`] (the deadline from the settings; a test).
+    #[must_use]
+    pub fn with_guard(mut self, guard: Guard) -> Self {
+        self.guard = guard;
+        self
     }
 
     /// The capability to hand to `fs_rpc`.
@@ -98,26 +162,70 @@ fn read_job(request: render_capnp::render_request::Reader<'_>) -> Result<RenderJ
     })
 }
 
-/// Render while holding the one place of `gate`. The place is given back by the thread that draws, when it is done - not by
-/// this future: a client that cancels or disconnects drops the future, but the thread cannot be stopped, and a place given back
-/// too early would let the next render start while the old one still takes memory and CPU.
+type Outcome = Result<Picture, RenderError>;
+type Slot = Arc<Mutex<Option<tokio::sync::oneshot::Sender<Outcome>>>>;
+
+/// Hand `outcome` over once; whoever is first (the render or the watchdog) wins.
+fn deliver(slot: &Slot, outcome: Outcome) {
+    if let Ok(mut s) = slot.lock()
+        && let Some(tx) = s.take()
+    {
+        let _ = tx.send(outcome);
+    }
+}
+
+/// Render while holding the one place of `gate`, on a thread of its own with a big stack and a watchdog.
+///
+/// The place is given back by the thread that draws, when it is done - not by this future: a client that cancels or disconnects
+/// drops the future, but the thread cannot be stopped, and a place given back too early would let the next render start while
+/// the old one still takes memory and CPU. The watchdog does not depend on the future either: when the render is not done after
+/// `guard.deadline`, it answers with a problem and, after the grace, calls `guard.expire` (the process ends).
 async fn render_exclusive(
     gate: Arc<tokio::sync::Semaphore>,
     engine: Arc<dyn HtmlRenderer>,
     job: RenderJob,
-) -> Result<Result<Picture, RenderError>, capnp::Error> {
+    guard: Guard,
+) -> Result<Outcome, capnp::Error> {
     let permit = gate
         .acquire_owned()
         .await
         .map_err(|_| capnp::Error::failed("render gate closed".into()))?;
-    // The engine is CPU work and not `Send` inside: the whole call runs on a thread of its own.
-    tokio::task::spawn_blocking(move || {
-        let out = engine.render(&job);
-        drop(permit);
-        out
-    })
-    .await
-    .map_err(|e| capnp::Error::failed(format!("the renderer stopped: {e}")))
+    let failed = |what: &str, e: std::io::Error| capnp::Error::failed(format!("{what}: {e}"));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let slot: Slot = Arc::new(Mutex::new(Some(tx)));
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let watch = slot.clone();
+    std::thread::Builder::new()
+        .name("render-watchdog".into())
+        .spawn(move || {
+            if done_rx.recv_timeout(guard.deadline)
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                deliver(
+                    &watch,
+                    Err(RenderError::too_large(format!(
+                        "the render took longer than {} s (deadline); the service restarts",
+                        guard.deadline.as_secs()
+                    ))),
+                );
+                std::thread::sleep(GRACE);
+                (guard.expire)();
+            }
+        })
+        .map_err(|e| failed("cannot start the watchdog", e))?;
+    // If starting fails, the closure (with the place and `done_tx`) is dropped: the place returns, the watchdog ends.
+    std::thread::Builder::new()
+        .name("render".into())
+        .stack_size(RENDER_STACK)
+        .spawn(move || {
+            let out = engine.render(&job);
+            deliver(&slot, out);
+            drop(permit);
+            let _ = done_tx.send(());
+        })
+        .map_err(|e| failed("cannot start the render thread", e))?;
+    rx.await
+        .map_err(|_| capnp::Error::failed("the renderer stopped".into()))
 }
 
 type Done = Result<(), capnp::Error>;
@@ -156,7 +264,9 @@ impl renderer::Server for RendererService {
         let job = read_job(params.get()?.get_request()?);
         let outcome = match job {
             Err(e) => Err(e),
-            Ok(job) => render_exclusive(self.gate.clone(), self.engine.clone(), job).await?,
+            Ok(job) => {
+                render_exclusive(self.gate.clone(), self.engine.clone(), job, self.guard).await?
+            }
         };
         let mut result = results.get().init_result();
         match outcome {
@@ -186,7 +296,7 @@ impl renderer::Server for RendererService {
 mod tests {
     use super::*;
     use crate::engine::BlitzCpu;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     /// An engine that takes its time and counts how many renders run at once.
@@ -240,8 +350,12 @@ mod tests {
         let slow = Arc::new(Slow::default());
         let gate = Arc::new(tokio::sync::Semaphore::new(1));
         tokio::task::LocalSet::new().block_on(&rt, async {
-            let first =
-                tokio::task::spawn_local(render_exclusive(gate.clone(), slow.clone(), some_job()));
+            let first = tokio::task::spawn_local(render_exclusive(
+                gate.clone(),
+                slow.clone(),
+                some_job(),
+                Guard::default(),
+            ));
             tokio::time::sleep(Duration::from_millis(50)).await;
             first.abort(); // the client went away
             let _ = first.await;
@@ -250,7 +364,8 @@ mod tests {
                 0,
                 "the place was given back too early"
             );
-            let second = render_exclusive(gate.clone(), slow.clone(), some_job()).await;
+            let second =
+                render_exclusive(gate.clone(), slow.clone(), some_job(), Guard::default()).await;
             assert!(second.unwrap().is_ok());
         });
         assert_eq!(
@@ -258,5 +373,86 @@ mod tests {
             1,
             "two renders overlapped"
         );
+    }
+
+    static EXPIRED: AtomicBool = AtomicBool::new(false);
+    fn mark_expired() {
+        EXPIRED.store(true, Ordering::SeqCst);
+    }
+
+    fn run_one(
+        engine: Arc<dyn HtmlRenderer>,
+        job: RenderJob,
+        guard: Guard,
+    ) -> Result<Outcome, capnp::Error> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        rt.block_on(render_exclusive(gate, engine, job, guard))
+    }
+
+    /// A render that does not end: the caller gets a problem at the deadline, then (after the grace) the process would end.
+    #[test]
+    fn a_render_past_the_deadline_gets_a_problem_and_expires() {
+        let guard = Guard {
+            deadline: Duration::from_millis(200),
+            expire: mark_expired,
+        };
+        let started = std::time::Instant::now();
+        let out = run_one(Arc::new(Slow::default()), some_job(), guard)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(out.kind, crate::error::Kind::TooLarge);
+        assert!(out.detail.contains("deadline"), "{out}");
+        assert!(
+            started.elapsed() < Duration::from_millis(290),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!EXPIRED.load(Ordering::SeqCst), "expired before the grace");
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            EXPIRED.load(Ordering::SeqCst),
+            "the process would not have ended"
+        );
+    }
+
+    /// 100000 nested `<div>` (and 10000): no crash of the process; the answer is a picture or a clean problem.
+    #[test]
+    fn deeply_nested_html_does_not_crash_the_process() {
+        for depth in [10_000_usize, 100_000] {
+            let html = format!("{}x{}", "<div>".repeat(depth), "</div>".repeat(depth));
+            let mut job = some_job();
+            job.source = Source::Html(html);
+            job.width = 100;
+            job.height = 100;
+            let guard = Guard {
+                deadline: Duration::from_secs(120),
+                expire: || (),
+            };
+            let out = run_one(Arc::new(BlitzCpu::default()), job, guard).unwrap();
+            assert!(out.is_ok() || out.is_err()); // reached here: the process lives
+            eprintln!(
+                "depth {depth}: {}",
+                out.map_or_else(
+                    |e| e.to_string(),
+                    |p| format!("picture {}x{}", p.width, p.height)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_deadline_comes_from_the_environment_value() {
+        assert_eq!(deadline_from(None).unwrap(), DEFAULT_DEADLINE);
+        assert_eq!(
+            deadline_from(Some(" 30 ")).unwrap(),
+            Duration::from_secs(30)
+        );
+        for bad in ["0", "-1", "abc", "", "1.5"] {
+            assert!(deadline_from(Some(bad)).is_err(), "{bad}");
+        }
     }
 }
