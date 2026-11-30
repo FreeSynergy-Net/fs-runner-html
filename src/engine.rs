@@ -3,11 +3,16 @@
 //! Pattern: Adapter - Blitz (with the CPU painter of Vello) behind OUR `HtmlRenderer`; another engine can take its place without a
 //! consumer noticing. The trait speaks plain Rust values, never an engine type.
 
+mod page;
+mod pixels;
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{DocumentConfig, NodeId};
+use blitz_dom::DocumentConfig;
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -17,9 +22,12 @@ use crate::error::RenderError;
 use crate::limits::{self, Limits};
 use crate::net::{self, Root, SafeNet};
 
-/// Deepest nesting of elements a page may have. Layout and paint recurse over the depth; html5ever does not limit it (browsers cut at
-/// 512). Deeper is 413, found by an iterative walk before any recursion starts.
-pub const MAX_DEPTH: usize = 512;
+pub use page::MAX_DEPTH;
+pub use pixels::unpremultiply;
+
+use page::{nesting_depth, prepare_source, with_sheets};
+use pixels::ENGINE_PREMULTIPLIED;
+
 /// Layout height (CSS pixels) used for `100vh` when the picture is as high as its content.
 const CONTENT_VIEWPORT_HEIGHT: u32 = 800;
 
@@ -91,89 +99,6 @@ impl BlitzCpu {
     pub fn with_limits(limits: Limits) -> Self {
         Self { limits }
     }
-}
-
-/// The painter of the engine writes premultiplied alpha (measured by the test `engine::tests::alpha_is_straight`).
-const ENGINE_PREMULTIPLIED: bool = true;
-
-/// Premultiplied to straight alpha, once, in place.
-pub fn unpremultiply(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
-        let a = u32::from(px[3]);
-        if a == 0 || a == 255 {
-            if a == 0 {
-                px[..3].fill(0);
-            }
-            continue;
-        }
-        for c in &mut px[..3] {
-            // Round to nearest; the value cannot exceed 255 for a valid premultiplied pixel.
-            let v = (u32::from(*c) * 255 + a / 2) / a;
-            *c = u8::try_from(v.min(255)).unwrap_or(255);
-        }
-    }
-}
-
-/// Depth of the deepest node below `top` (`top` itself is 1), counted without recursion.
-fn nesting_depth(doc: &HtmlDocument, top: NodeId) -> usize {
-    let mut deepest = 0;
-    let mut todo: Vec<(NodeId, usize)> = vec![(top, 1)];
-    while let Some((id, depth)) = todo.pop() {
-        deepest = deepest.max(depth);
-        if let Some(node) = doc.get_node(id) {
-            todo.extend(node.children.iter().map(|c| (*c, depth + 1)));
-        }
-    }
-    deepest
-}
-
-fn prepare_source(
-    job: &RenderJob,
-    root: Option<&Root>,
-    limits: &Limits,
-) -> Result<(String, Option<String>), RenderError> {
-    match &job.source {
-        Source::Html(h) => {
-            if h.len() as u64 > limits.max_html_bytes {
-                return Err(RenderError::too_large("html text is too large"));
-            }
-            Ok((h.clone(), root.and_then(Root::base_url)))
-        }
-        Source::Address(a) => {
-            let loaded = net::load_top(root, a, limits.max_html_bytes)?;
-            let text = String::from_utf8(loaded.bytes)
-                .map_err(|_| RenderError::invalid("the page is not UTF-8"))?;
-            Ok((text, loaded.base))
-        }
-    }
-}
-
-/// The style sheets go behind the page as `<style>`; a text that could end the element or open another tag is refused.
-fn with_sheets(
-    mut html: String,
-    sheets: &[String],
-    limits: &Limits,
-) -> Result<String, RenderError> {
-    let total: u64 = sheets.iter().map(|s| s.len() as u64).sum();
-    if sheets.len() as u64 > u64::from(limits.max_stylesheets)
-        || total > limits.max_stylesheets_total_bytes
-        || sheets
-            .iter()
-            .any(|s| s.len() as u64 > limits.max_stylesheet_bytes)
-    {
-        return Err(RenderError::too_large("userStylesheets are too large"));
-    }
-    for s in sheets {
-        if s.contains("</") || s.contains("<!--") || s.contains('\0') {
-            return Err(RenderError::invalid(
-                "userStylesheets must be CSS text (no `</`, no `<!--`, no NUL)",
-            ));
-        }
-        html.push_str("\n<style>");
-        html.push_str(s);
-        html.push_str("</style>");
-    }
-    Ok(html)
 }
 
 impl HtmlRenderer for BlitzCpu {
@@ -292,186 +217,5 @@ impl HtmlRenderer for BlitzCpu {
             rgba8,
             warnings,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::Kind;
-
-    fn job(html: &str) -> RenderJob {
-        RenderJob {
-            source: Source::Html(html.into()),
-            root: String::new(),
-            width: 40,
-            height: 20,
-            max_height: 0,
-            scale: 1.0,
-            dark: false,
-            user_stylesheets: vec![],
-        }
-    }
-
-    #[test]
-    fn support_report_says_no_to_net_and_script() {
-        let c = BlitzCpu::default().support();
-        assert!(c.is_supported("render.html"));
-        assert!(c.why_not("render.html.net").is_some());
-        assert!(c.why_not("render.html.script").is_some());
-    }
-
-    #[test]
-    fn nesting_up_to_the_limit_renders_and_deeper_is_413() {
-        // 500 levels do not fit the 2 MiB stack of a test thread (debug build); the service gives the render 64 MiB.
-        std::thread::Builder::new()
-            .stack_size(crate::service::RENDER_STACK)
-            .spawn(|| {
-                let page = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
-                assert!(
-                    BlitzCpu::default()
-                        .render(&job(&page(MAX_DEPTH - 10)))
-                        .is_ok()
-                );
-                let e = BlitzCpu::default()
-                    .render(&job(&page(MAX_DEPTH + 10)))
-                    .unwrap_err();
-                assert_eq!(e.kind, Kind::TooLarge, "{e}");
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-
-    #[test]
-    fn file_capability_follows_the_platform() {
-        let c = BlitzCpu::default().support();
-        assert_eq!(
-            c.is_supported("render.html.file"),
-            cfg!(target_os = "linux")
-        );
-        assert_eq!(
-            c.why_not("render.html.file").is_some(),
-            !cfg!(target_os = "linux")
-        );
-    }
-
-    #[test]
-    fn unpremultiply_restores_straight_alpha() {
-        let mut px = [128, 0, 0, 128, 10, 20, 30, 255, 9, 9, 9, 0];
-        unpremultiply(&mut px);
-        assert_eq!(px, [255, 0, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn stylesheet_cannot_close_the_style_element() {
-        let mut j = job("<p>x</p>");
-        j.user_stylesheets = vec!["p{} </style><script>x</script>".into()];
-        assert_eq!(
-            BlitzCpu::default().render(&j).unwrap_err().kind,
-            Kind::Invalid
-        );
-    }
-
-    #[test]
-    fn alpha_is_straight() {
-        let j = job("<html><body style='margin:0;background:rgba(200,100,50,0.5)'></body></html>");
-        let p = BlitzCpu::default().render(&j).unwrap();
-        assert_eq!(p.rgba8.len(), 40 * 20 * 4);
-        let px = &p.rgba8[(10 * 40 + 20) * 4..][..4];
-        // straight alpha: the colour stays (200, 100, 50) while alpha is about 128; a second un-premultiply would lift it to 255
-        assert!(
-            (198..=202).contains(&px[0])
-                && (98..=102).contains(&px[1])
-                && (48..=52).contains(&px[2])
-                && (126..=130).contains(&px[3]),
-            "{px:?}"
-        );
-    }
-
-    /// A style sheet that imports itself four times: without a budget this is 4^16 parses (Blitz limits only the depth).
-    #[test]
-    fn import_bomb_is_stopped_by_the_budget_with_one_warning() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(
-            d.path().join("a.css"),
-            "@import 'a.css'; @import 'a.css'; @import 'a.css'; @import 'a.css'; p{color:red}",
-        )
-        .unwrap();
-        let mut j = job("<link rel=stylesheet href='file:a.css'><p>hi</p>");
-        j.root = d.path().to_str().unwrap().into();
-        let started = std::time::Instant::now();
-        let p = BlitzCpu::default().render(&j).unwrap();
-        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
-        let budget: Vec<_> = p
-            .warnings
-            .iter()
-            .filter(|w| w.detail.contains("budget"))
-            .collect();
-        assert_eq!(budget.len(), 1, "{:?}", p.warnings);
-        assert_eq!(budget[0].kind, Kind::TooLarge);
-    }
-
-    #[test]
-    fn file_sub_resource_outside_root_is_a_warning_not_an_error() {
-        let d = tempfile::tempdir().unwrap();
-        let mut j = job(
-            "<link rel=stylesheet href='file:///etc/hostname'><link rel=stylesheet href='http://example.org/x.css'><p>hi</p>",
-        );
-        j.root = d.path().to_str().unwrap().into();
-        let p = BlitzCpu::default().render(&j).unwrap();
-        assert!(
-            p.warnings.iter().any(|w| w.kind == Kind::OutsideRoot),
-            "{:?}",
-            p.warnings
-        );
-        assert!(
-            p.warnings.iter().any(|w| w.kind == Kind::Unsupported),
-            "{:?}",
-            p.warnings
-        );
-    }
-
-    /// `maxHtmlBytes` holds for the document however it comes: text, `data:` (decoded) or `file:` (size before the read).
-    #[test]
-    fn html_limit_holds_for_every_way_the_document_comes() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("p.html"), "<p>0123456789</p>").unwrap();
-        let small = BlitzCpu::with_limits(Limits {
-            max_html_bytes: 10,
-            ..Limits::default()
-        });
-        let mut texts = vec![Source::Html("<p>0123456789</p>".into())];
-        texts.push(Source::Address(
-            "data:text/html,%3Cp%3E0123456789%3C/p%3E".into(),
-        ));
-        texts.push(Source::Address("file:p.html".into()));
-        for source in texts {
-            let mut j = job("");
-            j.source = source.clone();
-            j.root = d.path().to_str().unwrap().into();
-            let e = small.render(&j).unwrap_err();
-            assert_eq!(e.kind, Kind::TooLarge, "{source:?}: {e}");
-        }
-    }
-
-    #[test]
-    fn stylesheet_limits_are_413() {
-        let l = Limits {
-            max_stylesheet_bytes: 4,
-            max_stylesheets: 2,
-            max_stylesheets_total_bytes: 6,
-            ..Limits::default()
-        };
-        let e = BlitzCpu::with_limits(l);
-        for sheets in [
-            vec!["p{}p{}"],
-            vec!["p{}", "p{}", "p{}"],
-            vec!["p{}", "p{ }"],
-        ] {
-            let mut j = job("<p>x</p>");
-            j.user_stylesheets = sheets.iter().map(ToString::to_string).collect();
-            assert_eq!(e.render(&j).unwrap_err().kind, Kind::TooLarge, "{sheets:?}");
-        }
     }
 }

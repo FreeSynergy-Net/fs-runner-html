@@ -104,7 +104,9 @@ fn help_page_draws_and_is_content_high() {
     assert!(p.height > 300 && p.height < 2000, "{}", p.height);
     assert!(
         p.rgba8
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|c| c[0] != 255 || c[1] != 255 || c[2] != 255)
             .count()
             > 1000
