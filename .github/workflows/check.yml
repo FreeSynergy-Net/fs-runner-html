@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    uses: FreeSynergy-Net/fs-release/.github/workflows/check.yml@9eed5c95eb7311f2b68266a012ec778f51e3ac38 # v0.0.18
+    uses: FreeSynergy-Net/fs-tool-release/.github/workflows/check.yml@9eed5c95eb7311f2b68266a012ec778f51e3ac38 # v0.0.18
     with:
       # python3: build dependency of the stylo crates (foreign, build time only).
       # libfontconfig1 + fonts-dejavu-core: the engine loads fontconfig at run time (dlopen); the render tests need a system font.
