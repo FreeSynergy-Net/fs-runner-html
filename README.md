@@ -2,7 +2,7 @@
 
 The code arrives on review branches first; `main` is only the starting point. **EXPERIMENTAL. Not for production.** It is built on Blitz 0.3 beta, which is itself a beta engine.
 
-fs-runner-html turns HTML and CSS into a picture. It is a runner (a small service that does one job for other programs) behind the contract `render.capnp` from [fs-interfaces](https://github.com/FreeSynergy-Net/fs-interfaces): HTML/CSS in, an RGBA8 picture (straight alpha, sRGB) out. The engine is [Blitz](https://github.com/DioxusLabs/blitz) (CPU rendering), put behind an adapter (trait `HtmlRenderer`, pattern Adapter), so the engine can be exchanged later without changing the contract.
+fs-runner-html turns HTML and CSS into a picture. It is a runner (a small service that does one job for other programs) behind the contract `render.capnp` from [fs-interfaces](https://github.com/FreeSynergy-Net/fs-kernel-interfaces): HTML/CSS in, an RGBA8 picture (straight alpha, sRGB) out. The engine is [Blitz](https://github.com/DioxusLabs/blitz) (CPU rendering), put behind an adapter (trait `HtmlRenderer`, pattern Adapter), so the engine can be exchanged later without changing the contract.
 
 ## What it does
 
